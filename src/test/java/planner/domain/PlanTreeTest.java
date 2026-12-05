@@ -28,7 +28,7 @@ class PlanTreeTest {
         homework.add(easy);
         homework.add(hard);
 
-        easy.markCompleted();
+        easy.complete(NOW);
 
         assertEquals(0.25, homework.progress(), 1e-9);
         assertEquals(240, homework.estimatedMinutes());
@@ -43,7 +43,7 @@ class PlanTreeTest {
         course.add(unestimated);
         course.add(estimated);
 
-        unestimated.markCompleted();
+        unestimated.complete(NOW);
 
         assertEquals(60.0 / 180, course.progress(), 1e-9);
     }
@@ -61,7 +61,7 @@ class PlanTreeTest {
         exam.add(subtask);
         project.add(task("Deploy", 60));
 
-        subtask.markCompleted();
+        subtask.complete(NOW);
 
         assertEquals(0.5, exam.progress(), 1e-9);
         assertEquals(240.0 * 0.5 / (240 + 60), plan.progress(), 1e-9);

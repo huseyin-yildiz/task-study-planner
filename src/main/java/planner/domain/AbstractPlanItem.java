@@ -1,5 +1,6 @@
 package planner.domain;
 
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -84,6 +85,15 @@ public abstract class AbstractPlanItem implements PlanItem {
             done += weight * child.progress();
         }
         return total == 0 ? 0 : done / total;
+    }
+
+    @Override
+    public int updateOverdue(LocalDateTime now) {
+        int changed = 0;
+        for (PlanItem child : children) {
+            changed += child.updateOverdue(now);
+        }
+        return changed;
     }
 
     protected final int childrenEstimatedMinutes() {

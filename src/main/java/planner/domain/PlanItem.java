@@ -1,5 +1,6 @@
 package planner.domain;
 
+import java.time.LocalDateTime;
 import java.util.List;
 
 /**
@@ -32,6 +33,9 @@ public interface PlanItem {
 
     /** Estimated effort below this item that is not done yet, in minutes. */
     int remainingMinutes();
+
+    /** Moves tasks in this subtree into or out of Overdue; returns how many changed. */
+    int updateOverdue(LocalDateTime now);
 
     default boolean isLeaf() {
         return children().isEmpty();

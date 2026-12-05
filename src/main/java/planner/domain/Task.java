@@ -10,11 +10,15 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
+import planner.domain.state.TaskAction;
+import planner.domain.state.TaskState;
+import planner.domain.state.TaskStatus;
 import planner.domain.strategy.RecurrenceRule;
 import planner.domain.strategy.Sortable;
 
 /**
- * A task or subtask. A task with subtasks rolls up their progress and effort.
+ * A task or subtask. A task with subtasks rolls up their progress and effort. Lifecycle actions
+ * are delegated to the current {@link TaskState}, which refuses them or returns the next state.
  */
 public final class Task extends AbstractPlanItem implements Sortable {
 
@@ -30,12 +34,17 @@ public final class Task extends AbstractPlanItem implements Sortable {
     private int estimatedMinutes;
     private Set<String> tags;
     private final LocalDateTime createdAt;
-    private boolean completed;
+    private TaskState state;
+    private LocalDateTime startedAt;
+    private LocalDateTime completedAt;
 
     private Task(Builder b) {
         super(b.id);
         copyFields(b);
         createdAt = b.createdAt;
+        state = TaskState.of(b.status);
+        startedAt = b.startedAt;
+        completedAt = b.completedAt;
     }
 
     public static Builder builder(String title) {
@@ -93,19 +102,89 @@ public final class Task extends AbstractPlanItem implements Sortable {
         return createdAt;
     }
 
-    @Override
-    public boolean isCompleted() {
-        return completed;
+    public TaskState state() {
+        return state;
     }
 
-    public void markCompleted() {
-        completed = true;
+    public TaskStatus status() {
+        return state.status();
+    }
+
+    public Optional<LocalDateTime> startedAt() {
+        return Optional.ofNullable(startedAt);
+    }
+
+    public Optional<LocalDateTime> completedAt() {
+        return Optional.ofNullable(completedAt);
+    }
+
+    @Override
+    public boolean isCompleted() {
+        return status() == TaskStatus.COMPLETED;
     }
 
     @Override
     public Optional<String> groupName() {
         PlanGroup group = group();
         return group == null ? Optional.empty() : Optional.of(group.displayName());
+    }
+
+    public boolean allows(TaskAction action) {
+        return state.allows(action);
+    }
+
+    public boolean isPastDeadline(LocalDateTime now) {
+        return deadline != null && now.isAfter(deadline);
+    }
+
+    // In each action the state call comes first: if it refuses, nothing has changed yet.
+
+    public void start(LocalDateTime now) {
+        state = state.start(this);
+        startedAt = now;
+    }
+
+    public void pause() {
+        state = state.pause(this);
+        startedAt = null;
+    }
+
+    /** Completes the task and its unfinished subtasks. */
+    public void complete(LocalDateTime now) {
+        state = state.complete(this);
+        completedAt = now;
+        for (PlanItem child : children()) {
+            Task subtask = (Task) child;
+            if (!subtask.isCompleted()) {
+                subtask.complete(now);
+            }
+        }
+    }
+
+    /** Reopens the task, and its parent if that was completed: a completed task has no unfinished subtasks. */
+    public void reopen(LocalDateTime now) {
+        state = state.reopen(this);
+        startedAt = null;
+        completedAt = null;
+        refresh(now);
+        if (parent() instanceof Task parentTask && parentTask.isCompleted()) {
+            parentTask.reopen(now);
+        }
+    }
+
+    /** Re-evaluates the time-driven transitions (Overdue); returns true if the state changed. */
+    public boolean refresh(LocalDateTime now) {
+        TaskState next = state.onTimeChanged(this, now);
+        if (next == state) {
+            return false;
+        }
+        state = next;
+        return true;
+    }
+
+    @Override
+    public int updateOverdue(LocalDateTime now) {
+        return (refresh(now) ? 1 : 0) + super.updateOverdue(now);
     }
 
     /** A builder holding the current field values, to be changed and passed to {@link #edit}. */
@@ -120,15 +199,28 @@ public final class Task extends AbstractPlanItem implements Sortable {
                 .tags(tags);
     }
 
-    /** Replaces the editable fields after the same validation as build(). */
-    public void edit(Builder changes) {
+    /**
+     * Replaces the editable fields after the same validation as build(). The deadline may have
+     * moved, so the state is re-evaluated at the given time.
+     */
+    public void edit(Builder changes, LocalDateTime now) {
+        state.require(this, TaskAction.EDIT);
         changes.validate();
         copyFields(changes);
+        refresh(now);
     }
 
     @Override
     public boolean canContain(PlanItem child) {
         return child instanceof Task;
+    }
+
+    @Override
+    public void add(int index, PlanItem child) {
+        if (isCompleted() && child instanceof Task subtask && !subtask.isCompleted()) {
+            throw new IllegalStateException("Reopen '" + title + "' before adding unfinished subtasks to it.");
+        }
+        super.add(index, child);
     }
 
     @Override
@@ -162,6 +254,9 @@ public final class Task extends AbstractPlanItem implements Sortable {
         private int estimatedMinutes;
         private final Set<String> tags = new LinkedHashSet<>();
         private LocalDateTime createdAt;
+        private TaskStatus status = TaskStatus.TODO;
+        private LocalDateTime startedAt;
+        private LocalDateTime completedAt;
 
         private Builder(String title) {
             this.title = title;
@@ -222,12 +317,49 @@ public final class Task extends AbstractPlanItem implements Sortable {
             return this;
         }
 
+        /** Lifecycle fields are for restoring a saved task; new tasks start as To Do. */
+        public Builder status(TaskStatus value) {
+            status = value;
+            return this;
+        }
+
+        public Builder startedAt(LocalDateTime value) {
+            startedAt = value;
+            return this;
+        }
+
+        public Builder completedAt(LocalDateTime value) {
+            completedAt = value;
+            return this;
+        }
+
         public Task build() {
             validate();
+            validateLifecycle();
+            return new Task(this);
+        }
+
+        private void validateLifecycle() {
+            Objects.requireNonNull(status, "status");
             if (createdAt == null) {
                 createdAt = LocalDateTime.now();
             }
-            return new Task(this);
+            if (status == TaskStatus.TODO && startedAt != null) {
+                throw new IllegalArgumentException("A task that is still to do cannot have a start time.");
+            }
+            if (status != TaskStatus.COMPLETED && completedAt != null) {
+                throw new IllegalArgumentException("Only a completed task can have a completion time.");
+            }
+            if (status == TaskStatus.IN_PROGRESS && startedAt == null) {
+                throw new IllegalArgumentException("A task in progress needs a start time.");
+            }
+            if (status == TaskStatus.COMPLETED && completedAt == null) {
+                throw new IllegalArgumentException("A completed task needs a completion time.");
+            }
+            if (startedAt != null && startedAt.isBefore(createdAt)
+                    || completedAt != null && completedAt.isBefore(createdAt)) {
+                throw new IllegalArgumentException("Start and completion times cannot be before the creation time.");
+            }
         }
 
         /** Checks every field and normalizes the text ones; throws IllegalArgumentException. */

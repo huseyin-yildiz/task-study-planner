@@ -82,12 +82,12 @@ class TaskBuilderTest {
     void editRunsTheSameValidation() {
         Task task = Task.builder("Essay").deadline(DEADLINE).build();
 
-        task.edit(task.toBuilder().title("Essay, second draft").priority(Priority.HIGH));
+        task.edit(task.toBuilder().title("Essay, second draft").priority(Priority.HIGH), DEADLINE.minusDays(3));
         assertEquals("Essay, second draft", task.title());
         assertEquals(Priority.HIGH, task.priority());
         assertEquals(Optional.of(DEADLINE), task.deadline());
 
-        assertThrows(IllegalArgumentException.class, () -> task.edit(task.toBuilder().title("")));
+        assertThrows(IllegalArgumentException.class, () -> task.edit(task.toBuilder().title(""), DEADLINE.minusDays(3)));
         assertEquals("Essay, second draft", task.title(), "a refused edit changes nothing");
     }
 }
