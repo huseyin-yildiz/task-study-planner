@@ -1,5 +1,6 @@
 package planner.domain;
 
+import java.time.LocalDateTime;
 import java.util.Objects;
 
 /** A course or a personal project. */
@@ -44,6 +45,15 @@ public final class PlanGroup extends AbstractPlanItem {
 
     public String displayName() {
         return code.isEmpty() ? title : code + " " + title;
+    }
+
+    @Override
+    public PlanGroup copy(LocalDateTime now) {
+        PlanGroup copy = new PlanGroup(kind, title, code);
+        for (PlanItem child : children()) {
+            copy.add(child.copy(now));
+        }
+        return copy;
     }
 
     @Override

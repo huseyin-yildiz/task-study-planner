@@ -1,5 +1,6 @@
 package planner.domain;
 
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.Arrays;
 import java.util.Collection;
@@ -25,6 +26,7 @@ public final class Task extends AbstractPlanItem implements Sortable {
     public static final int MAX_TITLE_LENGTH = 120;
     public static final int MAX_EFFORT_MINUTES = 1000 * 60;
 
+    private TaskType type;
     private String title;
     private String description;
     private Priority priority;
@@ -52,6 +54,7 @@ public final class Task extends AbstractPlanItem implements Sortable {
     }
 
     private void copyFields(Builder b) {
+        type = b.type;
         title = b.title;
         description = b.description;
         priority = b.priority;
@@ -60,6 +63,10 @@ public final class Task extends AbstractPlanItem implements Sortable {
         recurrence = b.recurrence;
         estimatedMinutes = b.estimatedMinutes;
         tags = Collections.unmodifiableSet(new TreeSet<>(b.tags));
+    }
+
+    public TaskType type() {
+        return type;
     }
 
     @Override
@@ -190,6 +197,7 @@ public final class Task extends AbstractPlanItem implements Sortable {
     /** A builder holding the current field values, to be changed and passed to {@link #edit}. */
     public Builder toBuilder() {
         return new Builder(title)
+                .type(type)
                 .description(description)
                 .priority(priority)
                 .deadline(deadline)
@@ -208,6 +216,43 @@ public final class Task extends AbstractPlanItem implements Sortable {
         changes.validate();
         copyFields(changes);
         refresh(now);
+    }
+
+    @Override
+    public Task copy(LocalDateTime now) {
+        Task copy = toBuilder().createdAt(now).build();
+        for (PlanItem child : children()) {
+            copy.add(child.copy(now));
+        }
+        return copy;
+    }
+
+    /**
+     * For a repeating task, a fresh copy due at the first occurrence after now. Occurrences missed
+     * in the meantime are skipped. Empty if the task does not repeat.
+     */
+    public Optional<Task> nextOccurrence(LocalDateTime now) {
+        if (recurrence == null) {
+            return Optional.empty();
+        }
+        LocalDateTime next = recurrence.nextAfter(deadline, now);
+        Task copy = copy(now);
+        copy.shiftDeadlines(Duration.between(deadline, next), now);
+        return Optional.of(copy);
+    }
+
+    /** Moves the deadline and the reminder of this task and of all its subtasks by the same amount. */
+    void shiftDeadlines(Duration offset, LocalDateTime now) {
+        if (deadline != null) {
+            Builder shifted = toBuilder().deadline(deadline.plus(offset));
+            if (reminderAt != null) {
+                shifted.reminderAt(reminderAt.plus(offset));
+            }
+            edit(shifted, now);
+        }
+        for (PlanItem child : children()) {
+            ((Task) child).shiftDeadlines(offset, now);
+        }
     }
 
     @Override
@@ -245,6 +290,7 @@ public final class Task extends AbstractPlanItem implements Sortable {
     public static final class Builder {
 
         private String id;
+        private TaskType type = TaskType.TASK;
         private String title;
         private String description = "";
         private Priority priority = Priority.MEDIUM;
@@ -264,6 +310,11 @@ public final class Task extends AbstractPlanItem implements Sortable {
 
         public Builder id(String value) {
             id = value;
+            return this;
+        }
+
+        public Builder type(TaskType value) {
+            type = value;
             return this;
         }
 
@@ -372,6 +423,7 @@ public final class Task extends AbstractPlanItem implements Sortable {
                 throw new IllegalArgumentException("Title must be at most " + MAX_TITLE_LENGTH + " characters.");
             }
             description = description == null ? "" : description.strip();
+            Objects.requireNonNull(type, "type");
             Objects.requireNonNull(priority, "priority");
             if (estimatedMinutes < 0 || estimatedMinutes > MAX_EFFORT_MINUTES) {
                 throw new IllegalArgumentException("Estimated effort must be between 0 and 1000 hours.");

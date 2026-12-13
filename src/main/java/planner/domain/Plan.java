@@ -1,5 +1,6 @@
 package planner.domain;
 
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -33,6 +34,15 @@ public final class Plan extends AbstractPlanItem {
     @Override
     public int remainingMinutes() {
         return childrenRemainingMinutes();
+    }
+
+    @Override
+    public Plan copy(LocalDateTime now) {
+        Plan copy = new Plan();
+        for (PlanItem child : children()) {
+            copy.add(child.copy(now));
+        }
+        return copy;
     }
 
     public List<PlanGroup> groups() {
